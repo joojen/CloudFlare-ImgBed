@@ -4,7 +4,7 @@ import { fetchUploadConfig, fetchSecurityConfig, fetchPageConfig } from "../util
 import {
     createResponse, createUploadResponse, checkUploadFormat, getUploadIp, getUploadIpMetadata, resolveFileExt,
     moderateContent, purgeCDNCache, isBlockedUploadIp, buildUniqueFileId, endUpload, getImageDimensions,
-    sanitizeUploadFolder
+    sanitizeUploadFolder, createDatabaseWriteError, isDatabaseWriteError
 } from "./uploadTools";
 import { getFileTypeCategory, normalizeMimeType, resolveFileType } from "../utils/mimeTypes.js";
 import { initializeChunkedUpload, handleChunkUpload, uploadLargeFileToTelegram, handleCleanupRequest } from "./chunkUpload";
@@ -231,7 +231,7 @@ async function processFileUpload(context, formdata = null) {
     if (uploadChannel === 'CloudflareR2') {
         // -------------CloudFlare R2 渠道---------------
         const res = await uploadFileToCloudflareR2(context, fullId, metadata, returnLink);
-        if (res.status === 200 || !autoRetry) {
+        if (res.status === 200 || !autoRetry || isDatabaseWriteError(res)) {
             return res;
         } else {
             err = await res.text();
@@ -239,7 +239,7 @@ async function processFileUpload(context, formdata = null) {
     } else if (uploadChannel === 'S3') {
         // ---------------------S3 渠道------------------
         const res = await uploadFileToS3(context, fullId, metadata, returnLink);
-        if (res.status === 200 || !autoRetry) {
+        if (res.status === 200 || !autoRetry || isDatabaseWriteError(res)) {
             return res;
         } else {
             err = await res.text();
@@ -247,7 +247,7 @@ async function processFileUpload(context, formdata = null) {
     } else if (uploadChannel === 'Discord') {
         // ---------------------Discord 渠道------------------
         const res = await uploadFileToDiscord(context, fullId, metadata, returnLink);
-        if (res.status === 200 || !autoRetry) {
+        if (res.status === 200 || !autoRetry || isDatabaseWriteError(res)) {
             return res;
         } else {
             err = await res.text();
@@ -255,7 +255,7 @@ async function processFileUpload(context, formdata = null) {
     } else if (uploadChannel === 'HuggingFace') {
         // ---------------------HuggingFace 渠道------------------
         const res = await uploadFileToHuggingFace(context, fullId, metadata, returnLink);
-        if (res.status === 200 || !autoRetry) {
+        if (res.status === 200 || !autoRetry || isDatabaseWriteError(res)) {
             return res;
         } else {
             err = await res.text();
@@ -263,7 +263,7 @@ async function processFileUpload(context, formdata = null) {
     } else if (uploadChannel === 'WebDAV') {
         // ---------------------WebDAV 渠道------------------
         const res = await uploadFileToWebDAV(context, fullId, metadata, returnLink);
-        if (res.status === 200 || !autoRetry) {
+        if (res.status === 200 || !autoRetry || isDatabaseWriteError(res)) {
             return res;
         } else {
             err = await res.text();
@@ -275,7 +275,7 @@ async function processFileUpload(context, formdata = null) {
     } else {
         // ----------------Telegram New 渠道-------------------
         const res = await uploadFileToTelegram(context, fullId, metadata, fileExt, fileName, fileType, returnLink);
-        if (res.status === 200 || !autoRetry) {
+        if (res.status === 200 || !autoRetry || isDatabaseWriteError(res)) {
             return res;
         } else {
             err = await res.text();
@@ -346,7 +346,7 @@ async function uploadFileToCloudflareR2(context, fullId, metadata, returnLink) {
             metadata: metadata,
         });
     } catch (error) {
-        return createResponse('Error: Failed to write to database', { status: 500 });
+        return createDatabaseWriteError(error);
     }
 
     // 结束上传
@@ -418,8 +418,8 @@ async function uploadFileToS3(context, fullId, metadata, returnLink) {
         if (uploadModerate && uploadModerate.enabled) {
             try {
                 await db.put(fullId, "", { metadata });
-            } catch {
-                return createResponse("Error: Failed to write to KV database", { status: 500 });
+            } catch (error) {
+                return createDatabaseWriteError(error);
             }
 
             const moderateUrl = `https://${url.hostname}/file/${fullId}`;
@@ -430,8 +430,8 @@ async function uploadFileToS3(context, fullId, metadata, returnLink) {
         // 写入数据库
         try {
             await db.put(fullId, "", { metadata });
-        } catch {
-            return createResponse("Error: Failed to write to database", { status: 500 });
+        } catch (error) {
+            return createDatabaseWriteError(error);
         }
 
         // 结束上传
@@ -548,7 +548,7 @@ async function uploadFileToTelegram(context, fullId, metadata, fileExt, fileName
                 metadata: metadata,
             });
         } catch (error) {
-            res = createResponse('Error: Failed to write to KV database', { status: 500 });
+            res = createDatabaseWriteError(error);
         }
 
         // 结束上传
@@ -577,13 +577,13 @@ async function uploadFileToExternal(context, fullId, metadata, returnLink) {
         return createResponse('Error: No url provided', { status: 400 });
     }
     metadata.ExternalLink = extUrl;
-    // 写入KV数据库
+    // 写入数据库
     try {
         await db.put(fullId, "", {
             metadata: metadata,
         });
     } catch (error) {
-        return createResponse('Error: Failed to write to KV database', { status: 500 });
+        return createDatabaseWriteError(error);
     }
 
     // 结束上传
@@ -659,11 +659,11 @@ async function uploadFileToDiscord(context, fullId, metadata, returnLink) {
         }
         metadata.Label = await moderateContent(env, moderateUrl);
 
-        // 写入 KV 数据库
+        // 写入数据库
         try {
             await db.put(fullId, "", { metadata });
         } catch (error) {
-            return createResponse('Error: Failed to write to KV database', { status: 500 });
+            return createDatabaseWriteError(error);
         }
 
         // 结束上传
@@ -764,7 +764,7 @@ async function uploadFileToHuggingFace(context, fullId, metadata, returnLink) {
                 try {
                     await db.put(fullId, "", { metadata });
                 } catch (error) {
-                    return createResponse('Error: Failed to write to KV database', { status: 500 });
+                    return createDatabaseWriteError(error);
                 }
                 
                 const moderateUrl = `https://${context.url.hostname}/file/${fullId}`;
@@ -773,11 +773,11 @@ async function uploadFileToHuggingFace(context, fullId, metadata, returnLink) {
             }
         }
 
-        // 写入 KV 数据库
+        // 写入数据库
         try {
             await db.put(fullId, "", { metadata });
         } catch (error) {
-            return createResponse('Error: Failed to write to KV database', { status: 500 });
+            return createDatabaseWriteError(error);
         }
 
         // 结束上传
@@ -841,8 +841,8 @@ async function uploadFileToWebDAV(context, fullId, metadata, returnLink) {
             } else {
                 try {
                     await db.put(fullId, "", { metadata });
-                } catch {
-                    return createResponse('Error: Failed to write to database', { status: 500 });
+                } catch (error) {
+                    return createDatabaseWriteError(error);
                 }
 
                 const moderateUrl = `https://${url.hostname}/file/${fullId}`;
@@ -853,8 +853,8 @@ async function uploadFileToWebDAV(context, fullId, metadata, returnLink) {
 
         try {
             await db.put(fullId, "", { metadata });
-        } catch {
-            return createResponse('Error: Failed to write to database', { status: 500 });
+        } catch (error) {
+            return createDatabaseWriteError(error);
         }
 
         waitUntil(endUpload(context, fullId, metadata));
@@ -896,6 +896,8 @@ async function tryRetry(err, context, uploadChannel, fullId, metadata, fileExt, 
     // 原渠道重试成功，直接返回
     if (retryRes && retryRes.status === 200) {
         return retryRes;
+    } else if (retryRes && isDatabaseWriteError(retryRes)) {
+        return retryRes;
     } else if (retryRes) {
         errMessages[uploadChannel + '_retry'] = 'Error: ' + uploadChannel + ' retry - ' + await retryRes.text();
     }
@@ -919,6 +921,8 @@ async function tryRetry(err, context, uploadChannel, fullId, metadata, fileExt, 
             }
 
             if (res && res.status === 200) {
+                return res;
+            } else if (res && isDatabaseWriteError(res)) {
                 return res;
             } else if (res) {
                 errMessages[channelList[i]] = 'Error: ' + channelList[i] + await res.text();

@@ -429,4 +429,38 @@ describe('upload', () => {
         assert.equal(backgroundContext.autoTagPreview, undefined);
         assert.ok(backgroundContext.request);
     });
+
+    it('surfaces database write failures instead of retrying other channels', async () => {
+        let attempts = 0;
+        const failing = {
+            ...db,
+            async get(key) { return db.get(key); },
+            async put() { attempts++; throw new Error('KV put() limit exceeded for the day.'); },
+        };
+        const route = await loadFunction('functions/upload/index.js', { ...mocks, getDatabase: () => failing });
+        const form = new FormData();
+        form.set('file', new File([png()], 'photo.png'));
+        const response = await route.onRequest(context('https://test/upload?uploadChannel=cfr2', form));
+        assert.equal(response.status, 429);
+        assert.equal(response.headers.get('Retry-After'), '3600');
+        assert.equal(response.headers.get('X-Upload-Error'), 'database-write');
+        assert.match(await response.text(), /KV put\(\) limit exceeded for the day\./);
+        // 写库失败与存储渠道无关，切换渠道重试只会额外消耗写入额度
+        assert.equal(attempts, 1);
+    });
+
+    it('reports non-quota database write failures with the real reason', async () => {
+        const failing = {
+            ...db,
+            async get(key) { return db.get(key); },
+            async put() { throw new Error('D1_ERROR: no such table: files'); },
+        };
+        const route = await loadFunction('functions/upload/index.js', { ...mocks, getDatabase: () => failing });
+        const form = new FormData();
+        form.set('file', new File([png()], 'photo.png'));
+        const response = await route.onRequest(context('https://test/upload?uploadChannel=cfr2', form));
+        assert.equal(response.status, 500);
+        assert.equal(response.headers.get('Retry-After'), null);
+        assert.match(await response.text(), /D1_ERROR: no such table: files/);
+    });
 });

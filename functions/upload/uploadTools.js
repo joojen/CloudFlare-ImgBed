@@ -25,6 +25,30 @@ export function createResponse(body, options = {}) {
     });
 }
 
+// 写库失败统一响应：必须把真实原因透出给调用方。
+// 之前各渠道都只返回固定的 "Failed to write to database"，KV 每日写入额度耗尽
+// （KV put() limit exceeded for the day.）被完全掩盖，批量上传只能看到 500。
+export function createDatabaseWriteError(error) {
+    const message = String(error?.message || error || 'unknown error');
+    console.error('Database write failed:', error);
+    // 额度/速率类错误用 429 + Retry-After，让客户端可以退避重试而不是当作永久失败。
+    const isLimited = /limit exceeded|rate limit|too many requests|quota/i.test(message);
+    return createResponse(`Error: Failed to write to database - ${message}`, {
+        status: isLimited ? 429 : 500,
+        headers: {
+            'X-Upload-Error': DATABASE_WRITE_ERROR,
+            ...(isLimited ? { 'Retry-After': '3600' } : {}),
+        },
+    });
+}
+
+// 写库失败与存储渠道无关：切换渠道重试不可能成功，只会额外消耗写入额度并掩盖真实原因，
+// 因此带该标记的响应必须原样返回，不再进入自动重试。
+export const DATABASE_WRITE_ERROR = 'database-write';
+export function isDatabaseWriteError(response) {
+    return response?.headers?.get?.('X-Upload-Error') === DATABASE_WRITE_ERROR;
+}
+
 // 普通上传和分块合并共用成功响应格式，默认保留数组形式。
 export function createUploadResponse(context, results) {
     const body = context.url.searchParams.get('responseFormat') === 'object' ? results[0] : results;
