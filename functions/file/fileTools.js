@@ -205,7 +205,7 @@ export async function return404(url) {
             {
                 status: 404,
                 headers: {
-                    "Cache-Control": "public, max-age=86400"
+                    "Cache-Control": "no-store"
                 }
             }
         );
@@ -215,7 +215,8 @@ export async function return404(url) {
             headers: {
                 "Content-Type": "image/png",
                 "Content-Disposition": "inline",
-                "Cache-Control": "public, max-age=86400",
+                // 错误响应不进 CDN 缓存，避免瞬时失败被缓存 24 小时后持续 404
+                "Cache-Control": "no-store",
             },
         });
     }

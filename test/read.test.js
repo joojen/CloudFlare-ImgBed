@@ -122,6 +122,28 @@ describe('read and list files', () => {
         }
     });
 
+    it('treats KV-style missing records as not found instead of falling back to Telegraph', async () => {
+        const kvDb = memoryDatabase();
+        kvDb.getWithMetadata = async () => ({ value: null, metadata: null });
+        const route = await loadFunction('functions/file/[[path]].js', {
+            getDatabase: () => kvDb,
+            checkDatabaseConfig: () => ({ usingD1: false }),
+            ...fileExpiryHelpers,
+            ...fileTools,
+            ...imageTransform,
+            return404: async () => assert.fail('should not fall back to the 404 placeholder'),
+            fetchSecurityConfig: async () => ({ access: { whiteListMode: false } }),
+        });
+        const ctx = createContext('https://test/file/missing.png', {
+            params: { path: 'missing.png' },
+            env: { img_r2: { get: () => assert.fail('should not read storage') } },
+        });
+        const response = await route.onRequest(ctx);
+        assert.equal(response.status, 404);
+        assert.equal(await response.text(), 'Error: Image Not Found');
+        assert.equal(response.headers.get('Cache-Control'), 'no-store');
+    });
+
     it('keeps external files as redirects when no image transformation is requested', async () => {
         await db.put('external.png', '', { metadata: { Channel: 'External', ExternalLink: 'https://storage.invalid/photo.png' } });
         const route = await loadFunction('functions/file/[[path]].js', {

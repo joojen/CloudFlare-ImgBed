@@ -78,8 +78,13 @@ export async function onRequest(context) {  // Contents of context object
     // 从数据库中获取图片记录
     const db = getDatabase(env);
     const imgRecord = await db.getWithMetadata(fileId);
-    if (!imgRecord) {
-        return new Response('Error: Image Not Found', { status: 404 });
+    // 原生 KV 的 getWithMetadata 在键不存在时返回 { value: null, metadata: null }，
+    // 只判断 !imgRecord 会把缺失记录当成 Telegraph 图片回源，最终返回 404 占位图
+    if (isMissingRecord(imgRecord)) {
+        return new Response('Error: Image Not Found', {
+            status: 404,
+            headers: { 'Cache-Control': 'no-store' },
+        });
     }
 
     // 如果metadata不存在，只可能是之前未设置KV，且存储在Telegraph上的图片
@@ -89,7 +94,10 @@ export async function onRequest(context) {  // Contents of context object
 
     // 已到期但尚未被清理的文件按不存在处理，不依赖清理任务是否准时
     if (isExpired(imgRecord.metadata)) {
-        return new Response('Error: Image Not Found', { status: 404 });
+        return new Response('Error: Image Not Found', {
+            status: 404,
+            headers: { 'Cache-Control': 'no-store' },
+        });
     }
     context.fileExpiresAt = getExpiresAt(imgRecord.metadata);
 
