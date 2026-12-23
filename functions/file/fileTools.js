@@ -229,7 +229,7 @@ export async function returnBlockImg(url) {
             status: 302,
             headers: {
                 "Location": url.origin + "/blockimg",
-                "Cache-Control": "public, max-age=86400"
+                "Cache-Control": "no-store"
             }
         })
     } else {
@@ -238,7 +238,9 @@ export async function returnBlockImg(url) {
             headers: {
                 "Content-Type": "image/png",
                 "Content-Disposition": "inline",
-                "Cache-Control": "public, max-age=86400",
+                // 拦截响应与请求的 Referer 相关，而 CDN 缓存键不含 Referer：
+                // 一旦被缓存，任何来源的访问都会拿到拦截图，因此禁止缓存
+                "Cache-Control": "no-store",
             },
         });
     }
@@ -251,7 +253,7 @@ export async function returnWhiteListImg(url) {
             status: 302,
             headers: {
                 "Location": url.origin + "/whiteliston",
-                "Cache-Control": "public, max-age=86400"
+                "Cache-Control": "no-store"
             }
         })
     } else {
@@ -260,7 +262,8 @@ export async function returnWhiteListImg(url) {
             headers: {
                 "Content-Type": "image/png",
                 "Content-Disposition": "inline",
-                "Cache-Control": "public, max-age=86400",
+                // 同 returnBlockImg：白名单提示图同样与 Referer 相关，禁止缓存
+                "Cache-Control": "no-store",
             },
         });
     }

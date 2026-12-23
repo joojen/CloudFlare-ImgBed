@@ -326,4 +326,24 @@ describe('read and list files', () => {
             }
         }
     });
+
+    it('never caches blocked or white-list placeholder responses', async () => {
+        // 拦截/白名单响应取决于请求的 Referer，而 CDN 缓存键不含 Referer，
+        // 一旦被缓存，任何来源的访问都会持续拿到占位图
+        const originalFetch = globalThis.fetch;
+        globalThis.fetch = async () => new Response('img', { status: 200, headers: { 'Content-Type': 'image/png' } });
+        const blocked = await fileTools.returnBlockImg(new URL('https://test/file/x.png'));
+        const whiteListed = await fileTools.returnWhiteListImg(new URL('https://test/file/x.png'));
+        globalThis.fetch = async () => new Response('nope', { status: 404 });
+        const blockedRedirect = await fileTools.returnBlockImg(new URL('https://test/file/x.png'));
+        const whiteListedRedirect = await fileTools.returnWhiteListImg(new URL('https://test/file/x.png'));
+        globalThis.fetch = originalFetch;
+        assert.equal(blocked.status, 403);
+        assert.equal(whiteListed.status, 403);
+        assert.equal(blockedRedirect.status, 302);
+        assert.equal(whiteListedRedirect.status, 302);
+        for (const response of [blocked, whiteListed, blockedRedirect, whiteListedRedirect]) {
+            assert.equal(response.headers.get('Cache-Control'), 'no-store');
+        }
+    });
 });
